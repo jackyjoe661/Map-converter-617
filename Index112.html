@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Map Notes (World & India States)</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5fa;color:#17243a;font-family:Arial,Helvetica,sans-serif}
+main{max-width:1100px;margin:30px auto;padding:0 16px}.panel{background:#fff;border:1px solid #dce4ef;border-radius:15px;padding:24px;box-shadow:0 6px 24px #17243a10}
+h1{margin:0 0 8px;color:#174a86}.intro{color:#52647d;line-height:1.55}textarea{width:100%;min-height:260px;padding:16px;border:2px solid #cbd7e6;border-radius:10px;font:16px/1.6 Arial;color:#17243a}textarea:focus{outline:2px solid #8bb8ef}
+button{border:0;border-radius:9px;padding:12px 17px;font-weight:700;cursor:pointer;background:#1759a6;color:white;margin:8px 6px 0 0}.secondary{background:#e7eef8;color:#17416f}button:disabled{opacity:.5}
+#status{min-height:24px;color:#52647d;margin-top:10px}.toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:18px 0}#pageInfo{font-weight:bold;color:#294d77;margin-right:auto}
+#mapWrap{background:white;border:1px solid #dce4ef;border-radius:10px;overflow:auto}svg{display:block;width:100%;height:auto;background:#fbfdff}.hint{font-size:13px;color:#65758b;line-height:1.5}
+@media print{@page{size:A3 landscape;margin:7mm}body{background:white}main{max-width:none;margin:0;padding:0}.panel,.toolbar,.hint{display:none!important}#output{display:block!important}#mapWrap{border:0;overflow:visible}svg{width:100%;page-break-after:always;break-after:page}}
+</style>
+</head>
+<body><main>
+<section class="panel">
+<h1 id="pageHeading">World &amp; India Map Notes (9117+61) </h1>
+<p class="intro">Paste country-wise or Indian state-wise information. Notes with <strong>fewer than 10 words</strong> appear directly next to the location without a box or line; notes with <strong>10 or more words</strong> use a box and line. Only mentioned locations are labeled on the map. If all detected locations are Indian states, an <strong>India map</strong> is used automatically.</p>
+<textarea id="input" placeholder="Example (India States):
+Rajasthan:
+Known for the Thar Desert and palaces.
+
+Kerala:
+Famous for backwaters, spices, and high literacy.
+
+Bihar:
+Ancient Nalanda and Bodh Gaya."></textarea>
+<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px">
+<label for="mapCount" style="font-weight:700;color:#294d77">How many map sheets do you want?</label>
+<select id="mapCount" style="padding:11px 14px;border:1px solid #bdcbe0;border-radius:8px;font-size:15px;background:white;color:#17243a">
+<option value="auto">Automatic</option>
+<option value="1">1 map sheet</option><option value="2">2 map sheets</option>
+<option value="3">3 map sheets</option><option value="4">4 map sheets</option>
+<option value="5">5 map sheets</option><option value="6">6 map sheets</option>
+<option value="7">7 map sheets</option><option value="8">8 map sheets</option>
+<option value="9">9 map sheets</option><option value="10">10 map sheets</option>
+</select>
+</div>
+<button id="convert">Convert into map</button><button class="secondary" id="clear">Clear</button>
+<div id="status"></div>
+</section>
+<section id="output" style="display:none">
+<div class="toolbar"><span id="pageInfo"></span><button class="secondary" id="prev">← Previous</button><button class="secondary" id="next">Next →</button><button id="download">Download SVG</button><button id="pdf">Print / Save PDF</button></div>
+<div id="mapWrap"></div>
+<p class="hint">Only mentioned countries/states are labeled. Notes under 10 words are placed directly by the location without boxes or lines; notes of 10+ words expand in side boxes with leader lines. For best print quality, use A3 landscape or download SVG.</p>
+</section></main>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script>
+(()=>{
+const WORLD_URL='https://raw.githubusercontent.com/datasets/geo-countries/master/data/countries.geojson';
+const INDIA_URLS=[
+ 'https://raw.githubusercontent.com/india-in-data/india-states-2019/master/india_states.geojson',
+ 'https://raw.githubusercontent.com/Subhash9325/GeoJson-Data-of-Indian-States/master/Indian_States/Indian_states.geojson'
+];
+const $=id=>document.getElementById(id);
+
+let worldFeatures=[],worldLookup=new Map();
+let indiaFeatures=[],indiaLookup=new Map();
+let pages=[],page=0,currentSvg=null,currentMode='world';
+
+const colors=['#1759a6','#087f8c','#a15c07','#7047a3','#18794e','#b42318','#245c9b','#9b3d75'];
+const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/&/g,'and').replace(/[^a-z0-9]+/g,' ').trim();
+
+const worldName=f=>{let p=f.properties||{};return p.ADMIN||p.name||p.NAME||p.name_en||p.formal_en||''};
+const indiaName=f=>{let p=f.properties||{};return p.ST_NM||p.st_nm||p.State_Name||p.state_name||p.NAME_1||p.name||p.NAME||''};
+
+const indiaAliases={
+ 'orissa':'Odisha',
+ 'uttaranchal':'Uttarakhand',
+ 'pondicherry':'Puducherry',
+ 'nct of delhi':'Delhi',
+ 'new delhi':'Delhi',
+ 'jammu kashmir':'Jammu and Kashmir',
+ 'jammu and kashmir':'Jammu and Kashmir',
+ 'andaman nicobar islands':'Andaman and Nicobar Islands',
+ 'andaman and nicobar':'Andaman and Nicobar Islands',
+ 'dadra and nagar haveli and daman and diu':'Dadra and Nagar Haveli and Daman and Diu',
+ 'daman and diu':'Dadra and Nagar Haveli and Daman and Diu',
+ 'dadra and nagar haveli':'Dadra and Nagar Haveli and Daman and Diu'
+};
+
+function status(s,bad=false){$('status').textContent=s;$('status').style.color=bad?'#b42318':'#52647d'}
+
+async function loadWorld(){
+ if(worldFeatures.length)return;
+ status('Loading world map…');
+ let r=await fetch(WORLD_URL);
+ if(!r.ok)throw Error('Could not load world map data. Check your internet connection and refresh.');
+ let j=await r.json();
+ worldFeatures=(j.features||[]).filter(f=>worldName(f));
+ worldFeatures.forEach(f=>{let n=worldName(f);worldLookup.set(norm(n),f)});
+ const aliases={
+  'usa':'United States','u s a':'United States','united states of america':'United States',
+  'uk':'United Kingdom','britain':'United Kingdom','south korea':'South Korea',
+  'north korea':'North Korea','uae':'United Arab Emirates','ivory coast':"Côte d'Ivoire",
+  'czech republic':'Czechia','turkey':'Türkiye','russia':'Russia','vietnam':'Vietnam'
+ };
+ Object.entries(aliases).forEach(([a,b])=>{let f=worldLookup.get(norm(b));if(f)worldLookup.set(norm(a),f)});
+ if(!worldFeatures.length)throw Error('Country names were not found in world map data.');
+}
+
+async function loadIndia(){
+ if(indiaFeatures.length)return;
+ status('Loading India states map…');
+ let loaded=null;
+ for(const url of INDIA_URLS){
+  try{
+   const r=await fetch(url);
+   if(r.ok){
+    const j=await r.json();
+    if(Array.isArray(j.features)&&j.features.length){loaded=j;break;}
+   }
+  }catch(_){}
+ }
+ if(!loaded)throw Error('Could not load India states map data. Check your internet connection and refresh.');
+ indiaFeatures=loaded.features.filter(f=>indiaName(f));
+ indiaFeatures.forEach(f=>{
+  const n=indiaName(f);
+  indiaLookup.set(norm(n),f);
+ });
+ Object.entries(indiaAliases).forEach(([alias,canonical])=>{
+  const f=indiaLookup.get(norm(canonical))||[...indiaLookup.entries()].find(([k])=>k.includes(norm(canonical)))?.[1];
+  if(f)indiaLookup.set(norm(alias),f);
+ });
+ if(!indiaFeatures.length)throw Error('State names were not found in India map data.');
+}
+
+function matchFromLookup(line,lookup,headingMatch){
+ if(headingMatch&&lookup.has(norm(headingMatch)))return lookup.get(norm(headingMatch));
+ const s=' '+norm(line)+' ';
+ let found=null,len=0;
+ for(const [n,f] of lookup){
+  if(n.length>2&&s.includes(' '+n+' ')&&n.length>len){found=f;len=n.length;}
+ }
+ return found;
+}
+
+function parseWithLookup(text,lookup,getName){
+ const result=new Map();
+ let active=null;
+ for(const raw of text.split(/\r?\n/)){
+  const line=raw.trim();
+  if(!line)continue;
+  const heading=line.match(/^([^:–—-]{2,60})\s*[:–—-]\s*(.*)$/);
+  const headingKey=heading?norm(heading[1]):'';
+  let f=headingKey&&lookup.has(headingKey)?lookup.get(headingKey):matchFromLookup(line,lookup,null);
+  if(f){
+   active=f;
+   const n=getName(f);
+   if(!result.has(n))result.set(n,{name:n,feature:f,notes:[]});
+   let note=line;
+   if(heading&&lookup.get(headingKey)===f){
+    note=heading[2].trim();
+   }else{
+    const canonical=n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    note=line.replace(new RegExp('^\\s*'+canonical+'\\s*[:–—-]?\\s*','i'),'').trim();
+   }
+   if(note)result.get(n).notes.push(note);
+  }else if(active){
+   result.get(getName(active)).notes.push(line);
+  }
+ }
+ return [...result.values()].map(g=>{
+  const notes=[...new Set(g.notes)];
+  const wordCount=notes.join(' ').trim().split(/\s+/).filter(Boolean).length;
+  return {...g,notes,wordCount,useBox:wordCount>=10};
+ }).filter(g=>g.notes.length);
+}
+
+function wrap(str,max=35){
+ const words=String(str).split(/\s+/),out=[];
+ let line='';
+ words.forEach(w=>{
+  const test=line?line+' '+w:w;
+  if(test.length>max&&line){out.push(line);line=w;}
+  else line=test;
+ });
+ if(line)out.push(line);
+ return out;
+}
+
+function layoutPages(data,requested='auto'){
+ const enrich=g=>{
+  const lines=g.notes.flatMap(n=>wrap('• '+n,g.useBox?35:26));
+  const h=g.useBox?Math.max(112,70+lines.length*19):Math.max(36,20+lines.length*16);
+  return {...g,lines,h};
+ };
+ if(requested==='auto'){
+  const out=[];
+  let batch=[];
+  for(const g of data){
+   if(batch.length>=4){out.push(batch);batch=[];}
+   batch.push(enrich(g));
+  }
+  if(batch.length)out.push(batch);
+  return out;
+ }
+ const count=Math.max(1,Math.min(Number(requested)||1,data.length));
+ const perPage=Math.ceil(data.length/count),out=[];
+ for(let i=0;i<data.length;i+=perPage){
+  out.push(data.slice(i,i+perPage).map(enrich));
+ }
+ return out;
+}
+
+function render(items,index,total,mode){
+ const isIndia=mode==='india';
+ const features=isIndia?indiaFeatures:worldFeatures;
+ const getName=isIndia?indiaName:worldName;
+ const W=1800,top=125,cardW=300,gap=18;
+
+ // Assign consistent color to every active item (both box and inline)
+ const coloredItems=items.map((g,i)=>({...g,color:colors[i%colors.length]}));
+ const activeColorMap=new Map(coloredItems.map(g=>[norm(g.name),g.color]));
+
+ const boxItems=coloredItems.filter(g=>g.useBox);
+ const inlineItems=coloredItems.filter(g=>!g.useBox);
+
+ const preparedBoxes=boxItems.map((g,i)=>({...g,side:i%2===0?'left':'right'}));
+ const left=preparedBoxes.filter(x=>x.side==='left');
+ const right=preparedBoxes.filter(x=>x.side==='right');
+ const stackH=arr=>arr.reduce((s,x)=>s+x.h,0)+Math.max(0,arr.length-1)*gap;
+ const bodyH=Math.max(820,stackH(left),stackH(right));
+ const H=top+bodyH+70;
+
+ const svg=d3.create('svg').attr('xmlns','http://www.w3.org/2000/svg').attr('viewBox',`0 0 ${W} ${H}`);
+ svg.append('rect').attr('width',W).attr('height',H).attr('fill','#fbfdff');
+ svg.append('text').attr('x',W/2).attr('y',43).attr('text-anchor','middle').attr('font-size',31).attr('font-weight',800).attr('fill','#173f75')
+  .text(isIndia?'INDIA STATES MAP NOTES':'WORLD MAP NOTES');
+ svg.append('text').attr('x',W/2).attr('y',70).attr('text-anchor','middle').attr('font-size',15).attr('fill','#62748b')
+  .text(`Sheet ${index+1} of ${total}`);
+
+ const mapLeft=330,mapRight=1470,mapTop=top,mapBottom=top+Math.min(bodyH,790);
+ const projection=isIndia
+  ?d3.geoMercator().fitExtent([[mapLeft,mapTop],[mapRight,mapBottom]],{type:'FeatureCollection',features})
+  :d3.geoNaturalEarth1().fitExtent([[mapLeft,mapTop],[mapRight,mapBottom]],{type:'FeatureCollection',features});
+ const path=d3.geoPath(projection);
+
+ svg.selectAll('path.region').data(features).join('path')
+  .attr('d',path)
+  .attr('fill',f=>{
+   const col=activeColorMap.get(norm(getName(f)));
+   return col?col+'18':'#eaf1f8';
+  })
+  .attr('stroke',f=>activeColorMap.get(norm(getName(f)))||'#8297ad')
+  .attr('stroke-width',f=>activeColorMap.has(norm(getName(f)))?(isIndia?1.6:1.2):(isIndia?1.1:.7));
+
+ // Only show labels for countries/states that actually have notes on this sheet
+ svg.selectAll('text.region-label').data(features.filter(f=>{
+  const c=path.centroid(f);
+  const isActive=activeColorMap.has(norm(getName(f)));
+  return isActive&&isFinite(c[0])&&c[0]>mapLeft&&c[0]<mapRight&&c[1]>mapTop&&c[1]<mapBottom;
+ })).join('text')
+  .attr('x',f=>path.centroid(f)[0])
+  .attr('y',f=>path.centroid(f)[1])
+  .attr('text-anchor','middle')
+  .attr('font-size',isIndia?13:11.5)
+  .attr('font-weight',800)
+  .attr('fill',f=>activeColorMap.get(norm(getName(f))))
+  .attr('paint-order','stroke')
+  .attr('stroke','#fbfdff')
+  .attr('stroke-width',3.2)
+  .text(getName);
+
+ function cards(arr,side){
+  let y=top;
+  arr.forEach(g=>{
+   const x=side==='left'?15:W-cardW-15;
+   const edgeX=side==='left'?x+cardW:x;
+   const midY=y+g.h/2;
+   const c=path.centroid(g.feature);
+   const ax=Math.max(mapLeft,Math.min(mapRight,isFinite(c[0])?c[0]:W/2));
+   const ay=Math.max(mapTop,Math.min(mapBottom,isFinite(c[1])?c[1]:H/2));
+
+   svg.append('path')
+    .attr('d',`M${ax},${ay} L${side==='left'?ax-25:ax+25},${ay} L${edgeX},${midY}`)
+    .attr('fill','none').attr('stroke',g.color).attr('stroke-width',2.8);
+   svg.append('circle')
+    .attr('cx',ax).attr('cy',ay).attr('r',5).attr('fill',g.color).attr('stroke','white').attr('stroke-width',2);
+
+   const box=svg.append('g');
+   box.append('rect').attr('x',x).attr('y',y).attr('width',cardW).attr('height',g.h).attr('rx',12).attr('fill','white').attr('stroke',g.color).attr('stroke-width',2.5);
+   box.append('rect').attr('x',x).attr('y',y).attr('width',cardW).attr('height',42).attr('rx',11).attr('fill',g.color);
+   box.append('rect').attr('x',x).attr('y',y+30).attr('width',cardW).attr('height',12).attr('fill',g.color);
+   box.append('text').attr('x',x+14).attr('y',y+28).attr('font-size',19).attr('font-weight',800).attr('fill','white').text(g.name.toUpperCase());
+   g.lines.forEach((line,i)=>box.append('text')
+    .attr('x',x+14).attr('y',y+66+i*19)
+    .attr('font-size',14.5)
+    .attr('font-weight',line.startsWith('•')?700:500)
+    .attr('fill',line.startsWith('•')?g.color:'#24364b')
+    .text(line));
+   y+=g.h+gap;
+  });
+ }
+ cards(left,'left');
+ cards(right,'right');
+
+ const placed=[];
+ inlineItems.forEach(g=>{
+  const color=g.color;
+  const c=path.centroid(g.feature);
+  let tx=isFinite(c[0])?c[0]+10:W/2;
+  let ty=isFinite(c[1])?c[1]+14:H/2;
+  tx=Math.max(mapLeft+10,Math.min(mapRight-180,tx));
+  ty=Math.max(mapTop+16,Math.min(mapBottom-24,ty));
+
+  for(let attempt=0;attempt<12;attempt++){
+   const overlaps=placed.some(p=>Math.abs(p.x-tx)<170&&Math.abs(p.y-ty)<34);
+   if(!overlaps)break;
+   ty+=24;
+   if(ty>mapBottom-24){ty=mapTop+20;tx+=80;}
+  }
+  placed.push({x:tx,y:ty});
+
+  const labelGroup=svg.append('g');
+  const textLines=g.notes.flatMap(n=>wrap(n,28));
+  textLines.forEach((ln,i)=>{
+   labelGroup.append('text')
+    .attr('x',tx)
+    .attr('y',ty+i*15)
+    .attr('font-size',12.5)
+    .attr('font-weight',700)
+    .attr('fill',color)
+    .attr('paint-order','stroke')
+    .attr('stroke','#fbfdff')
+    .attr('stroke-width',3.2)
+    .text(ln);
+  });
+ });
+
+ svg.append('text').attr('x',W/2).attr('y',H-20).attr('text-anchor','middle').attr('font-size',12).attr('fill','#718198')
+  .text(isIndia
+   ?'Vector India states map • Only mentioned states labeled • <10 words inline • 10+ words in boxes'
+   :'Vector world map • Only mentioned countries labeled • <10 words inline • 10+ words in boxes');
+ return svg.node();
+}
+
+function show(){
+ currentSvg=render(pages[page],page,pages.length,currentMode);
+ $('mapWrap').replaceChildren(currentSvg);
+ $('pageInfo').textContent=`Sheet ${page+1} of ${pages.length}`;
+ $('prev').disabled=page===0;
+ $('next').disabled=page===pages.length-1;
+}
+
+$('convert').onclick=async()=>{
+ const raw=$('input').value.trim();
+ if(!raw)return status('Paste your information first.',true);
+ $('convert').disabled=true;
+ try{
+  await loadWorld();
+  await loadIndia();
+
+  const indiaGroups=parseWithLookup(raw,indiaLookup,indiaName);
+  const worldGroups=parseWithLookup(raw,worldLookup,worldName);
+
+  const nonIndiaWorldGroups=worldGroups.filter(g=>norm(g.name)!=='india');
+  let chosenGroups=[];
+  if(indiaGroups.length>0 && nonIndiaWorldGroups.length===0){
+   currentMode='india';
+   chosenGroups=indiaGroups;
+  }else{
+   currentMode='world';
+   chosenGroups=worldGroups;
+  }
+
+  if(!chosenGroups.length){
+   throw Error('No country or Indian state detected. Use format like "India:" or "Rajasthan:" followed by notes.');
+  }
+
+  pages=layoutPages(chosenGroups,$('mapCount').value);
+  page=0;
+  $('output').style.display='block';
+  show();
+  const labelType=currentMode==='india'?'Indian state(s)':'country/countries';
+  status(`Detected ${chosenGroups.length} ${labelType} (${currentMode==='india'?'India Map':'World Map'}) across ${pages.length} sheet(s).`);
+  $('output').scrollIntoView({behavior:'smooth'});
+ }catch(e){
+  status(e.message,true);
+ }finally{
+  $('convert').disabled=false;
+ }
+};
+
+$('clear').onclick=()=>{$('input').value='';$('output').style.display='none';status('')};
+$('prev').onclick=()=>{if(page>0){page--;show()}};
+$('next').onclick=()=>{if(page<pages.length-1){page++;show()}};
+$('download').onclick=()=>{
+ if(!currentSvg)return;
+ const blob=new Blob([new XMLSerializer().serializeToString(currentSvg)],{type:'image/svg+xml;charset=utf-8'});
+ const u=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=u;a.download=`${currentMode}-map-sheet-${page+1}.svg`;a.click();
+ setTimeout(()=>URL.revokeObjectURL(u),1000);
+};
+$('pdf').onclick=()=>window.print();
+})();
+</script></body></html>
